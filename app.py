@@ -37,6 +37,8 @@ state = {
     # rep counting
     "reps": {"bicep": 0, "squat": 0},
     "rep_state": {"bicep": "start", "squat": "start"},  # "start" | "end"
+    "max_reps": 5,
+    "session_complete": {"bicep": False, "squat": False},
 
     # feedback
     "current_angle": 0,
@@ -92,12 +94,17 @@ def update_reps(exercise, angle, start, end):
     in_start_zone = abs(angle - start) < zone_size
     in_end_zone   = abs(angle - end)   < zone_size
 
+    if state["session_complete"][exercise]:
+        return
+
     current = state["rep_state"][exercise]
     if current == "start" and in_end_zone:
         state["rep_state"][exercise] = "end"
     elif current == "end" and in_start_zone:
         state["rep_state"][exercise] = "start"
         state["reps"][exercise] += 1
+        if state["reps"][exercise] >= state["max_reps"]:
+            state["session_complete"][exercise] = True
 
 # -- frame generation ----------------------------------------------------------------------
 def generate_frames():
@@ -236,6 +243,16 @@ def start_calibration():
         state['calib_status']  = 'Hold still...'
     return jsonify(ok=True)
 
+@app.route('/reset')
+def reset():
+    ex = request.json.get('exercise')
+    with lock:
+        state['reps'][ex] = 0
+        state['rep_state'][ex] = 'start'
+        state['session_complete'][ex] = False
+        state['feedback'] = ''
+    return jsonify(ok=True)
+
 @app.route('/status')
 def status():
     with lock:
@@ -252,6 +269,7 @@ def status():
             end_set      = state[ex]['end']   is not None,
             start_val    = state[ex]['start'],
             end_val      = state[ex]['end'],
+            session_complete = state[ex]['session_complete'],
         )
 
 if __name__ == '__main__':
