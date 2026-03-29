@@ -7,6 +7,7 @@ import time
 
 app = Flask(__name__)
 
+#mediapipe woopwoop
 mp_pose = mp.solutions.pose
 mp_drawing = mp.solutions.drawing_utils
 pose = mp_pose.Pose(
@@ -17,14 +18,17 @@ pose = mp_pose.Pose(
     min_tracking_confidence=0.5
 )
 
+# -- shared state ----------------------------------------------------------
 state = {
-    "exercise": "bicep",
+    "exercise": "bicep",        # "bicep" | "squat"
 
     # calibration
-    "calibrating": None,
-    "calib_buffer": [],
-    "calib_start": None,
-    "calib_duration": 5,
+    "prep_duration": 3,         # seconds before calibration begins
+    "calibrating": None,        # None | "start" | "end"
+    "calib_buffer": [],         # angle samples during hold
+    "calib_start": None,        # timestamp when hold began
+    "calib_duration": 5,        # seconds to hold
+    "calib_phase": None,        # indicating calibration phase
 
     # calibrated ranges (per exercise)
     "bicep": {"start": None, "end": None},
@@ -32,16 +36,16 @@ state = {
 
     # rep counting
     "reps": {"bicep": 0, "squat": 0},
-    "rep_state": {"bicep": "start", "squat": "start"},
+    "rep_state": {"bicep": "start", "squat": "start"},  # "start" | "end"
 
     # feedback
     "current_angle": 0,
-    "feedback": "",
-    "calib_status": "",
+    "feedback": "", # warning text
+    "calib_status": "", # status message for frontend
 }
 lock = threading.Lock()
 
-
+# -- helpers -----------------------------------------------------------------
 def calculate_angle(a, b, c):
     a, b, c = np.array(a), np.array(b), np.array(c)
     ba, bc = a - b, c - b
@@ -50,14 +54,14 @@ def calculate_angle(a, b, c):
 
 def get_color_for_deviation(angle, start, end):
     """
-    Returns BGR color based on how far outside the calibrated range the angle is.
-    Green = within range, Yellow = slightly outside, Orange = moderately outside, Red = far outside.
+    Returns RGB color based on how far outside the calibrated range the angle is.
+    green = within range, yellow = slightly out of range, orange = moderately out of range, red = far out of range.
     """
     lo, hi = min(start, end), max(start, end)
-    margin = abs(hi - lo) * 0.1   # 10% of range = tolerance band
+    margin = abs(hi - lo) * 0.05 # 5% of range = tolerance band
 
     if lo - margin <= angle <= hi + margin:
-        return (0, 255, 0)
+        return (0, 255, 0) # green: within range
     
     deviation = max(lo - margin - angle, angle - hi - margin)
     range_size = abs(hi - lo) if abs(hi - lo) > 0 else 1
@@ -65,11 +69,11 @@ def get_color_for_deviation(angle, start, end):
     ratio = min(deviation / (range_size * 0.5), 1.0)
 
     if ratio < 0.4:
-        return (0, 200, 255) #y
+        return (0, 200, 255) # yellow
     elif ratio < 0.75:
-        return (0, 120, 255) #o
+        return (0, 120, 255) # orange
     else:
-        return (0, 0, 255) #r
+        return (0, 0, 255) # red
 
 def get_feedback(angle, start, end):
     lo, hi = min(start, end), max(start, end)
@@ -81,6 +85,7 @@ def get_feedback(angle, start, end):
     return ""
 
 def update_reps(exercise, angle, start, end):
+    """Counts a rep when user moves from start zone -> end zone -> start zone."""
     lo, hi = min(start, end), max(start, end)
     zone_size = abs(hi - lo) * 0.15
 
@@ -94,7 +99,7 @@ def update_reps(exercise, angle, start, end):
         state["rep_state"][exercise] = "start"
         state["reps"][exercise] += 1
 
-
+# -- frame generation ----------------------------------------------------------------------
 def generate_frames():
     cap = cv2.VideoCapture(0)
     h, w = 480, 640
@@ -116,6 +121,7 @@ def generate_frames():
         angle = None
         joint_px = None
 
+        # -- revamped coord pull -----------------------------------------------------------------------
         if results.pose_landmarks:
             lm = results.pose_landmarks.landmark
 
@@ -123,7 +129,7 @@ def generate_frames():
                 a = [lm[mp_pose.PoseLandmark.LEFT_SHOULDER].x, lm[mp_pose.PoseLandmark.LEFT_SHOULDER].y]
                 b = [lm[mp_pose.PoseLandmark.LEFT_ELBOW].x,    lm[mp_pose.PoseLandmark.LEFT_ELBOW].y]
                 c = [lm[mp_pose.PoseLandmark.LEFT_WRIST].x,    lm[mp_pose.PoseLandmark.LEFT_WRIST].y]
-            else:
+            else: # (squat)
                 a = [lm[mp_pose.PoseLandmark.LEFT_HIP].x,   lm[mp_pose.PoseLandmark.LEFT_HIP].y]
                 b = [lm[mp_pose.PoseLandmark.LEFT_KNEE].x,  lm[mp_pose.PoseLandmark.LEFT_KNEE].y]
                 c = [lm[mp_pose.PoseLandmark.LEFT_ANKLE].x, lm[mp_pose.PoseLandmark.LEFT_ANKLE].y]
@@ -131,23 +137,37 @@ def generate_frames():
             angle = calculate_angle(a, b, c)
             joint_px = (int(b[0] * w), int(b[1] * h))
 
+            # -- calibration sampling ------------------------------------------------------------------------
             with lock:
                 if calibrating:
                     elapsed = time.time() - state["calib_start"]
-                    remaining = int(state["calib_duration"] - elapsed) + 1
-                    state["calib_buffer"].append(angle)
-                    state["calib_status"] = f"Hold still... {remaining}s"
+                    phase   = state["calib_phase"]
 
-                    if elapsed >= state["calib_duration"]:
-                        avg = float(np.mean(state["calib_buffer"]))
-                        state[exercise][calibrating] = avg
-                        state["calib_buffer"] = []
-                        state["calibrating"] = None
-                        state["calib_status"] = (
-                            f"{'Start' if calibrating == 'start' else 'End'} position set to {avg:.1f}°"
-                        )
+                    if phase == 'prep':
+                        remaining = int(state["prep_duration"] - elapsed) + 1
+                        state["calib_status"] = f"Get into position... {remaining}s"
+                        if elapsed >= state["prep_duration"]:
+                            # switch to hold phase
+                            state["calib_phase"]  = 'hold'
+                            state["calib_start"]  = time.time()  # reser timer for hold
+                            state["calib_status"] = f"Hold still... {state['calib_duration']}s"
 
-            #colors
+                    elif phase == 'hold':
+                        remaining = int(state["calib_duration"] - elapsed) + 1
+                        state["calib_buffer"].append(angle)
+                        state["calib_status"] = f"Hold still... {remaining}s"
+
+                        if elapsed >= state["calib_duration"]:
+                            avg = float(np.mean(state["calib_buffer"]))
+                            state[exercise][calibrating] = avg
+                            state["calib_buffer"]  = []
+                            state["calibrating"]   = None
+                            state["calib_phase"]   = None
+                            state["calib_status"]  = (
+                                f"{'Start' if calibrating == 'start' else 'End'} position set to {avg:.1f}°"
+                            )
+
+            # -- color & feedback ----------------------------------------------
             with lock:
                 start_val = state[exercise]["start"]
                 end_val   = state[exercise]["end"]
@@ -161,32 +181,32 @@ def generate_frames():
                     state["feedback"] = warning
                 update_reps(exercise, angle, start_val, end_val)
             else:
-                color = (235, 213, 173) #landmark colors
+                color = (235, 213, 173) # default light blue
                 with lock:
                     state["feedback"] = ""
 
             with lock:
                 state["current_angle"] = round(angle, 1)
 
-            # -- bob the stick figure! :) ----------------------------------------
+            # -- phizzy the stick figure! :) ----------------------------------------
             mp_drawing.draw_landmarks(
                 frame, results.pose_landmarks, mp_pose.POSE_CONNECTIONS,
                 mp_drawing.DrawingSpec(color=color,          thickness=2, circle_radius=3),
                 mp_drawing.DrawingSpec(color=(169, 169, 169), thickness=2)
             )
 
-            
+            # -- angle labels ---------------------------------------------------
             if joint_px:
                 cv2.putText(frame, f'{angle:.0f}deg',
                             (joint_px[0] + 10, joint_px[1]),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
 
-        
+        # encode frame as JPEG and yield as stream
         _, buffer = cv2.imencode('.jpg', frame)
         yield (b'--frame\r\n'
                b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
 
-
+# -- routes -----------------------------------------------------------------------------
 @app.route('/')
 def index():
     return render_template('index.html')
@@ -207,9 +227,10 @@ def set_exercise():
 
 @app.route('/start_calibration', methods=['POST'])
 def start_calibration():
-    position = request.json.get('position')
+    position = request.json.get('position') # "start" | "end"
     with lock:
         state['calibrating']   = position
+        state['calib_phase'] = 'prep'
         state['calib_buffer']  = []
         state['calib_start']   = time.time()
         state['calib_status']  = 'Hold still...'
@@ -224,6 +245,7 @@ def status():
             angle        = state['current_angle'],
             feedback     = state['feedback'],
             calib_status = state['calib_status'],
+            calib_phase = state['calib_phase'],
             calibrating  = state['calibrating'],
             reps         = state['reps'][ex],
             start_set    = state[ex]['start'] is not None,
