@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Physio Tracker</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            background: #0f0f0f;
+            color: #eee;
+            font-family: 'Segoe UI', sans-serif;
+            min-height: 100vh;
+            padding: 1.5rem;
+        }
+
+        /* -- top bar -- */
+        .topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 1.5rem;
+        }
+        .topbar h1 { font-size: 1.8rem; letter-spacing: 1px; }
+        .patient-input {
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+        }
+        .patient-input input {
+            background: #1a1a1a;
+            border: 1px solid #444;
+            border-radius: 6px;
+            color: #eee;
+            padding: 0.4rem 0.8rem;
+            font-size: 0.95rem;
+        }
+        .patient-input button {
+            background: #2a6496;
+            border: none;
+            border-radius: 6px;
+            color: #fff;
+            padding: 0.4rem 0.9rem;
+            font-size: 0.9rem;
+            cursor: pointer;
+        }
+
+        /* -- 3-column layout -- */
+        .layout {
+            display: grid;
+            grid-template-columns: 280px 1fr 320px;
+            gap: 1.5rem;
+            align-items: start;
+        }
+
+        /* ---- LEFT PANEL: trial history ---- */
+        .panel {
+            background: #141414;
+            border: 1px solid #2a2a2a;
+            border-radius: 12px;
+            padding: 1.2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        .panel h2 {
+            font-size: 1rem;
+            color: #aaa;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            border-bottom: 1px solid #2a2a2a;
+            padding-bottom: 0.6rem;
+        }
+        .trial-card {
+            background: #1a1a1a;
+            border: 1px solid #2a2a2a;
+            border-radius: 8px;
+            padding: 0.9rem;
+            cursor: pointer;
+            transition: border-color 0.2s;
+        }
+        .trial-card:hover { border-color: #4db8ff; }
+        .trial-card.active { border-color: #4db8ff; background: #0d2233; }
+        .trial-card .tc-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 0.4rem;
+        }
+        .trial-card .tc-ex {
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: #4db8ff;
+            text-transform: capitalize;
+        }
+        .trial-card .tc-time { font-size: 0.75rem; color: #666; }
+        .trial-card .tc-score {
+            font-size: 1.4rem;
+            font-weight: bold;
+            color: #2ecc71;
+        }
+        .trial-card .tc-score span { font-size: 0.75rem; color: #666; font-weight: normal; }
+
+        /* mini sparkline chart */
+        .sparkline { width: 100%; height: 40px; margin-top: 0.5rem; }
+
+        /* -- trial detail modal overlay -- */
+        #trial-modal {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.75);
+            z-index: 100;
+            align-items: center;
+            justify-content: center;
+        }
+        #trial-modal.open { display: flex; }
+        .modal-box {
+            background: #1a1a1a;
+            border: 1px solid #333;
+            border-radius: 12px;
+            padding: 2rem;
+            width: 560px;
+            max-width: 95vw;
+            position: relative;
+        }
+        .modal-box h3 { font-size: 1.2rem; margin-bottom: 1rem; color: #4db8ff; }
+        .modal-close {
+            position: absolute;
+            top: 1rem; right: 1rem;
+            background: none; border: none;
+            color: #aaa; font-size: 1.4rem;
+            cursor: pointer;
+        }
+        #modal-chart { width: 100%; height: 160px; }
+        #modal-insight {
+            margin-top: 1rem;
+            font-size: 0.95rem;
+            color: #ccc;
+            line-height: 1.6;
+            background: #111;
+            border-left: 3px solid #4db8ff;
+            padding: 0.8rem 1rem;
+            border-radius: 4px;
+        }
+        #modal-insight .ai-label {
+            font-size: 0.75rem;
+            color: #4db8ff;
+            font-weight: 600;
+            margin-bottom: 0.4rem;
+        }
+
+        /* ---- CENTER PANEL ---- */
+        .center { display: flex; flex-direction: column; gap: 1.2rem; align-items: center; }
+
+        /* exercise toggle */
+        .exercise-btns { display: flex; gap: 1rem; }
+        .exercise-btns button {
+            padding: 0.7rem 2rem;
+            border: 2px solid #444;
+            border-radius: 8px;
+            background: #1a1a1a;
+            color: #aaa;
+            font-size: 1.1rem;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .exercise-btns button.active {
+            border-color: #4db8ff;
+            color: #4db8ff;
+            background: #0d2233;
+        }
+
+        /* stats row */
+        .stats { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+        .stat-box {
+            background: #1a1a1a;
+            border: 1px solid #2a2a2a;
+            border-radius: 10px;
+            padding: 1rem 1.4rem;
+            text-align: center;
+            min-width: 110px;
+        }
+        .stat-box .label { font-size: 0.8rem; color: #888; margin-bottom: 0.3rem; }
+        .stat-box .value { font-size: 1.8rem; font-weight: bold; color: #fff; }
+        .stat-box.rep-box .value { font-size: 3rem; color: #4db8ff; }
+        .stat-box.rep-box .label { font-size: 0.9rem; color: #aaa; }
+
+        /* warning */
+        #warning {
+            font-size: 1.2rem;
+            font-weight: bold;
+            color: #ff6b6b;
+            min-height: 1.5rem;
+            text-align: center;
+        }
+
+        /* complete banner */
+        #complete-banner {
+            display: none;
+            background: #1a3a1a;
+            border: 2px solid #27ae60;
+            border-radius: 10px;
+            padding: 0.8rem 2rem;
+            font-size: 1.3rem;
+            font-weight: bold;
+            color: #2ecc71;
+            text-align: center;
+            width: 100%;
+            max-width: 640px;
+        }
+
+        /* reset button */
+        #btn-reset {
+            padding: 0.6rem 1.8rem;
+            border-radius: 8px;
+            border: 2px solid #c0392b;
+            background: transparent;
+            color: #e74c3c;
+            font-size: 1rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        #btn-reset:hover { background: #c0392b; color: #fff; }
+
+        /* gemini key input */
+        .gemini-row {
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+            font-size: 0.85rem;
+            color: #666;
+        }
+        .gemini-row input {
+            background: #1a1a1a;
+            border: 1px solid #333;
+            border-radius: 6px;
+            color: #eee;
+            padding: 0.35rem 0.7rem;
+            font-size: 0.85rem;
+            width: 220px;
+        }
+
+        /* calibration */
+        .calib-section {
+            background: #1a1a1a;
+            border: 1px solid #2a2a2a;
+            border-radius: 10px;
+            padding: 1.2rem 1.5rem;
+            text-align: center;
+            width: 100%;
+            max-width: 640px;
+        }
+        .calib-section h3 {
+            margin-bottom: 1rem;
+            color: #aaa;
+            font-size: 1rem;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+        .calib-btns { display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; }
+        .calib-btns button {
+            padding: 0.75rem 1.6rem;
+            border-radius: 8px;
+            border: none;
+            font-size: 1.05rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: opacity 0.2s;
+        }
+        .calib-btns button:disabled { opacity: 0.4; cursor: not-allowed; }
+        #btn-calib-start { background: #2a6496; color: #fff; }
+        #btn-calib-end   { background: #27ae60; color: #fff; }
+
+        #calib-status {
+            margin-top: 0.9rem;
+            font-size: 1.3rem;
+            font-weight: bold;
+            min-height: 1.6rem;
+        }
+
+        /* ---- RIGHT PANEL: tutorials ---- */
+        .tutorial-panel {
+            background: #141414;
+            border: 1px solid #2a2a2a;
+            border-radius: 12px;
+            padding: 1.2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1.2rem;
+        }
+        .tutorial-panel h2 {
+            font-size: 1rem;
+            color: #aaa;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            border-bottom: 1px solid #2a2a2a;
+            padding-bottom: 0.6rem;
+        }
+        .tutorial-card {
+            background: #1a1a1a;
+            border: 1px solid #2a2a2a;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .tutorial-card .step-label {
+            font-size: 0.7rem;
+            color: #4db8ff;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            padding: 0.6rem 0.8rem 0;
+        }
+        .tutorial-card .step-title {
+            font-size: 0.9rem;
+            font-weight: 600;
+            padding: 0.2rem 0.8rem 0.5rem;
+            color: #eee;
+        }
+
+        /* -- SVG diagram placeholder -- */
+        .diagram-wrap {
+            background: #111;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0.8rem;
+        }
+        .diagram-wrap svg { width: 100%; height: auto; }
+
+        .tip-text {
+            font-size: 0.8rem;
+            color: #888;
+            padding: 0.5rem 0.8rem 0.8rem;
+            line-height: 1.5;
+        }
+
+        /* hide tutorial cards for inactive exercise */
+        .tut-bicep, .tut-squat { display: none; }
+        .tut-bicep.show, .tut-squat.show { display: block; }
+
+        /* -- video container & overlay -- */
+        .video-wrap {
+            position: relative;
+            width: 100%;
+            max-width: 640px;
+        }
+        .video-wrap img {
+            width: 100%;
+            border: 2px solid #2a2a2a;
+            border-radius: 10px;
+            display: block;
+        }
+        #calib-overlay {
+            display: none;
+            position: absolute;
+            bottom: 0; left: 0; right: 0;
+            background: linear-gradient(transparent, rgba(0,0,0,0.85));
+            border-radius: 0 0 10px 10px;
+            padding: 2rem 1.5rem 1.2rem;
+            text-align: center;
+            pointer-events: none;
+        }
+        #calib-overlay .overlay-status {
+            font-size: 1.8rem;
+            font-weight: bold;
+            letter-spacing: 0.5px;
+            text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+        }
+        #calib-overlay .overlay-sub {
+            font-size: 0.95rem;
+            color: #bbb;
+            margin-top: 0.3rem;
+            text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+        }
+    </style>
+</head>
+<body>
+
+<!-- top bar -->
+<div class="topbar">
+    <h1>Physio Movement Tracker</h1>
+    <div class="patient-input">
+        <span style="color:#666; font-size:0.9rem;">Patient:</span>
+        <input id="patient-name-input" type="text" placeholder="Enter name..." maxlength="40">
+        <button onclick="setPatient()">Save</button>
+        <span id="patient-display" style="color:#4db8ff; font-size:0.95rem; font-weight:600;"></span>
+    </div>
+</div>
+
+<div class="layout">
+
+    <!-- ===== LEFT: trial history ===== -->
+    <div class="panel">
+        <h2>Trial History</h2>
+        <div id="trial-list">
+            <div style="color:#555; font-size:0.85rem;">Loading...</div>
+        </div>
+    </div>
+
+    <!-- ===== CENTER ===== -->
+    <div class="center">
+
+        <!-- exercise selector -->
+        <div class="exercise-btns">
+            <button id="btn-bicep" class="active" onclick="setExercise('bicep')">Bicep Curl</button>
+            <button id="btn-squat"                onclick="setExercise('squat')">Squat</button>
+        </div>
+
+        <!-- video feed -->
+        <div class="video-wrap">
+            <img id="feed" src="{{ url_for('video_feed') }}" alt="Pose feed">
+            <div id="calib-overlay">
+                <div class="overlay-status" id="overlay-status-text"></div>
+                <div class="overlay-sub" id="overlay-sub-text"></div>
+            </div>
+        </div>
+
+        <!-- calibration -->
+        <div class="calib-section">
+            <h3>Calibration</h3>
+            <div class="calib-btns">
+                <button id="btn-calib-start" onclick="calibrate('start')">
+                    Set Start Position (hold 5s)
+                </button>
+                <button id="btn-calib-end" onclick="calibrate('end')">
+                    Set End Position (hold 5s)
+                </button>
+            </div>
+            <div id="calib-status"></div>
+        </div>
+
+        <!-- api key + reset on same row -->
+        <div style="display:flex; gap:1rem; align-items:center; width:100%; max-width:640px; justify-content:space-between;">
+            <div class="gemini-row">
+                <span>Gemini API key:</span>
+                <input id="gemini-key" type="password" placeholder="Paste key for AI insights...">
+            </div>
+            <button id="btn-reset" onclick="resetSession()">↺ Reset Session</button>
+        </div>
+
+        <!-- stats -->
+        <div class="stats">
+            <div class="stat-box rep-box">
+                <div class="label">Reps</div>
+                <div class="value" id="reps">0</div>
+            </div>
+            <div class="stat-box">
+                <div class="label">Angle</div>
+                <div class="value" id="angle">--</div>
+            </div>
+            <div class="stat-box">
+                <div class="label">Start</div>
+                <div class="value" id="start-val">--</div>
+            </div>
+            <div class="stat-box">
+                <div class="label">End</div>
+                <div class="value" id="end-val">--</div>
+            </div>
+        </div>
+
+        <!-- warning -->
+        <div id="warning"></div>
+
+        <!-- session complete -->
+        <div id="complete-banner">✓ Session complete — 5 reps done!</div>
+
+    </div><!-- end center -->
+
+    <!-- ===== RIGHT: tutorials ===== -->
+    <div class="tutorial-panel">
+        <h2 id="tut-heading">How To: Bicep Curl</h2>
+
+        <!-- bicep tutorial -->
+        <div class="tut-bicep show">
+            <div class="diagram-wrap" style="border-radius:8px; overflow:hidden;">
+                <img src="{{ url_for('static', filename='bicep.png') }}"
+                     alt="Bicep curl tutorial"
+                     style="width:100%; height:220px; border-radius:8px;">
+            </div>
+            <div class="tip-text" style="margin-top:0.8rem; font-size:0.85rem; color:#aaa; line-height:1.7;">
+                <strong style="color:#4db8ff;">Start:</strong> Stand upright with your arm fully extended at your side, elbow angle ~160–170°. Keep your elbow pinned to your side throughout.<br><br>
+                <strong style="color:#4db8ff;">Curl:</strong> Slowly raise your forearm upward until your elbow reaches ~35–50°. Avoid leaning back or swinging — isolate the bicep and lower with control.
+            </div>
+        </div>
+
+        <!-- squat tutorial -->
+        <div class="tut-squat">
+            <div class="diagram-wrap" style="border-radius:8px; overflow:hidden;">
+                <img src="{{ url_for('static', filename='squat.png') }}"
+                     alt="Squat tutorial"
+                     style="width:100%; height:220px; border-radius:8px;">
+            </div>
+            <div class="tip-text" style="margin-top:0.8rem; font-size:0.85rem; color:#aaa; line-height:1.7;">
+                <strong style="color:#4db8ff;">Start:</strong> Stand with feet shoulder-width apart, toes slightly outward. Knee angle ~165–175°. Keep chest up and core engaged.<br><br>
+                <strong style="color:#4db8ff;">Squat:</strong> Lower until thighs are parallel to the floor, knee angle ~85–100°. Push knees outward in line with toes — don't let them cave inward.
+            </div>
+        </div>
+
+    </div><!-- end tutorial panel -->
+
+    </div><!-- end tutorial panel -->
+
+</div><!-- end layout -->
+
+<!-- trial detail modal -->
+<div id="trial-modal">
+    <div class="modal-box">
+        <button class="modal-close" onclick="closeModal()">✕</button>
+        <h3 id="modal-title">Trial Detail</h3>
+        <canvas id="modal-chart"></canvas>
+        <div id="modal-insight">
+            <div class="ai-label">✦ AI Insight</div>
+            <div id="modal-insight-text"></div>
+        </div>
+    </div>
+</div>
+
+<!-- chart.js for modal graphs -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+
+<script>
+    let currentExercise = 'bicep';
+    let modalChart = null;
+    let sessionFinished = false;    // prevent double-posting trial
+
+    // -- patient name ---------------------------------------------------------
+    function setPatient() {
+        const name = document.getElementById('patient-name-input').value.trim();
+        if (!name) return;
+        fetch('/set_patient', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name })
+        });
+        document.getElementById('patient-display').textContent = name;
+    }
+
+    // -- exercise switch -------------------------------------------------------
+    function setExercise(ex) {
+        currentExercise = ex;
+        sessionFinished = false;
+        fetch('/set_exercise', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ exercise: ex })
+        });
+        document.getElementById('btn-bicep').classList.toggle('active', ex === 'bicep');
+        document.getElementById('btn-squat').classList.toggle('active', ex === 'squat');
+        document.getElementById('warning').textContent       = '';
+        document.getElementById('complete-banner').style.display = 'none';
+        document.getElementById('calib-status').textContent = '';
+
+        // -- tutorial panel: show relevant cards --
+        document.getElementById('tut-heading').textContent =
+            `How To: ${ex === 'bicep' ? 'Bicep Curl' : 'Squat'}`;
+        document.querySelectorAll('.tut-bicep').forEach(el =>
+            el.classList.toggle('show', ex === 'bicep'));
+        document.querySelectorAll('.tut-squat').forEach(el =>
+            el.classList.toggle('show', ex === 'squat'));
+    }
+
+    // -- calibration ----------------------------------------------------------
+    function calibrate(position) {
+        document.getElementById('btn-calib-start').disabled = true;
+        document.getElementById('btn-calib-end').disabled   = true;
+        fetch('/start_calibration', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ position })
+        });
+    }
+
+    // -- reset ----------------------------------------------------------------
+    function resetSession() {
+        fetch('/reset', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ exercise: currentExercise })
+        });
+        document.getElementById('reps').textContent              = '0';
+        document.getElementById('complete-banner').style.display = 'none';
+        document.getElementById('warning').textContent           = '';
+        sessionFinished = false;
+    }
+
+    // -- finish session & get AI insight --------------------------------------
+    async function finishSession() {
+        if (sessionFinished) return;
+        sessionFinished = true;
+
+        const geminiKey = document.getElementById('gemini-key').value.trim();
+        const res = await fetch('/finish_session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                exercise:    currentExercise,
+                gemini_key:  geminiKey
+            })
+        });
+        const data = await res.json();
+        loadTrials();       // refresh history panel
+        openModal(data.trial);
+    }
+
+    // -- trial history --------------------------------------------------------
+    async function loadTrials() {
+        const res  = await fetch('/trials');
+        const data = await res.json();
+        const list = document.getElementById('trial-list');
+
+        if (!data.trials.length) {
+            list.innerHTML = '<div style="color:#555;font-size:0.85rem;">No trials yet.</div>';
+            return;
+        }
+
+        list.innerHTML = data.trials.map(t => `
+            <div class="trial-card" onclick='openModal(${JSON.stringify(t)})'>
+                <div class="tc-header">
+                    <span class="tc-ex">${t.exercise}</span>
+                    <span class="tc-time">${t.timestamp}</span>
+                </div>
+                <div class="tc-score">${t.score ?? '--'}<span> / 100 score</span></div>
+                <svg class="sparkline" viewBox="0 0 200 40" xmlns="http://www.w3.org/2000/svg">
+                    ${sparklinePath(t.rep_angles)}
+                </svg>
+            </div>
+        `).join('');
+    }
+
+    // inline SVG sparkline showing range-of-motion per rep
+    function sparklinePath(repAngles) {
+        if (!repAngles || !repAngles.length) return '';
+        const ranges = repAngles.map(r => r.max_angle - r.min_angle);
+        const maxR   = Math.max(...ranges, 1);
+        const n      = ranges.length;
+        const pts    = ranges.map((r, i) => {
+            const x = 10 + (i / (n - 1 || 1)) * 180;
+            const y = 35 - (r / maxR) * 30;
+            return `${x},${y}`;
+        });
+        return `
+            <polyline points="${pts.join(' ')}" fill="none" stroke="#4db8ff" stroke-width="2"/>
+            ${pts.map((p, i) => `<circle cx="${p.split(',')[0]}" cy="${p.split(',')[1]}" r="3" fill="#4db8ff"/>`).join('')}
+        `;
+    }
+
+    // -- modal ----------------------------------------------------------------
+    function openModal(trial) {
+        document.getElementById('trial-modal').classList.add('open');
+        document.getElementById('modal-title').textContent =
+            `${trial.exercise.charAt(0).toUpperCase() + trial.exercise.slice(1)} — ${trial.timestamp}`;
+        document.getElementById('modal-insight-text').textContent =
+            trial.ai_insight || 'No insight available.';
+
+        // destroy previous chart instance
+        if (modalChart) { modalChart.destroy(); modalChart = null; }
+
+        const ctx    = document.getElementById('modal-chart').getContext('2d');
+        const labels = trial.rep_angles.map(r => `Rep ${r.rep}`);
+        const mins   = trial.rep_angles.map(r => r.min_angle);
+        const maxs   = trial.rep_angles.map(r => r.max_angle);
+        const ranges = trial.rep_angles.map(r => r.max_angle - r.min_angle);
+
+        modalChart = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [
+                    {
+                        label: 'Min Angle',
+                        data: mins,
+                        backgroundColor: 'rgba(77, 184, 255, 0.5)',
+                        borderColor: '#4db8ff',
+                        borderWidth: 1,
+                    },
+                    {
+                        label: 'Max Angle',
+                        data: maxs,
+                        backgroundColor: 'rgba(46, 204, 113, 0.5)',
+                        borderColor: '#2ecc71',
+                        borderWidth: 1,
+                    },
+                    {
+                        label: 'Range',
+                        data: ranges,
+                        type: 'line',
+                        borderColor: '#f0a500',
+                        backgroundColor: 'transparent',
+                        pointBackgroundColor: '#f0a500',
+                        tension: 0.3,
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                plugins: { legend: { labels: { color: '#aaa', font: { size: 11 } } } },
+                scales: {
+                    x: { ticks: { color: '#888' }, grid: { color: '#222' } },
+                    y: { ticks: { color: '#888' }, grid: { color: '#222' }, title: { display: true, text: 'Degrees', color: '#666' } }
+                }
+            }
+        });
+    }
+
+    function closeModal() {
+        document.getElementById('trial-modal').classList.remove('open');
+    }
+
+    // close modal on backdrop click
+    document.getElementById('trial-modal').addEventListener('click', function(e) {
+        if (e.target === this) closeModal();
+    });
+
+    // -- status poll ----------------------------------------------------------
+    setInterval(async () => {
+        const res  = await fetch('/status');
+        const data = await res.json();
+
+        document.getElementById('angle').textContent =
+            data.angle ? data.angle + '°' : '--';
+        document.getElementById('start-val').textContent =
+            data.start_val !== null ? data.start_val.toFixed(1) + '°' : '--';
+        document.getElementById('end-val').textContent =
+            data.end_val !== null ? data.end_val.toFixed(1) + '°' : '--';
+
+        // -- reps & complete --
+        const repsEl = document.getElementById('reps');
+        const banner = document.getElementById('complete-banner');
+        if (data.session_complete) {
+            repsEl.textContent       = '5 / 5';
+            banner.style.display     = 'block';
+            finishSession();          // save trial + get AI insight
+        } else {
+            repsEl.textContent   = data.reps;
+            banner.style.display = 'none';
+        }
+
+        // -- warning --
+        document.getElementById('warning').textContent =
+            data.session_complete ? '' : data.feedback;
+
+        // -- calibration overlay --
+        const overlay    = document.getElementById('calib-overlay');
+        const statusText = document.getElementById('overlay-status-text');
+        const subText    = document.getElementById('overlay-sub-text');
+
+        if (data.calibrating) {
+            // -- active calibration: always show --
+            overlay.style.display  = 'block';
+            statusText.textContent = data.calib_status;
+            statusText.style.color = data.calib_phase === 'prep' ? '#f0a500' : '#4db8ff';
+            subText.textContent    = data.calib_phase === 'prep'
+                ? 'Get into your position before the hold begins'
+                : 'Keep still — capturing your angle';
+            overlay._confirmShown  = false;     // reset flag while calibrating
+        } else if (data.calib_status && data.calib_status.includes('set to') && !overlay._confirmShown) {
+            // -- just finished: show confirmation once, then hide --
+            overlay._confirmShown  = true;
+            overlay.style.display  = 'block';
+            statusText.textContent = '✓ ' + data.calib_status;
+            statusText.style.color = '#2ecc71';
+            subText.textContent    = '';
+            setTimeout(() => { overlay.style.display = 'none'; }, 2500);
+        } else if (!data.calibrating && !overlay._confirmShown) {
+            overlay.style.display = 'none';
+        }
+
+        // -- also keep the old calib-status updated (for reference) --
+        if (data.calib_status) {
+            const statusEl = document.getElementById('calib-status');
+            if (statusEl) {
+                statusEl.textContent = '';   // clear it since overlay handles it now
+            }
+        }
+
+        // -- re-enable calib buttons --
+        if (!data.calibrating) {
+            document.getElementById('btn-calib-start').disabled = false;
+            document.getElementById('btn-calib-end').disabled   = false;
+        }
+
+        // -- patient name --
+        if (data.patient_name) {
+            document.getElementById('patient-display').textContent = data.patient_name;
+        }
+
+    }, 300);
+
+    // -- initial load ---------------------------------------------------------
+    loadTrials();
+</script>
+
+</body>
+</html>
